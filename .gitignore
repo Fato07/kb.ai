@@ -1,0 +1,126 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual Environments
+venv/
+ENV/
+env/
+.venv
+.ENV
+.env
+
+# PyCharm
+.idea/
+
+# VS Code
+.vscode/
+*.code-workspace
+
+# Jupyter Notebook
+.ipynb_checkpoints
+*.ipynb
+
+# Database files
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Backup files
+*.bak
+*.backup
+*~
+
+# OS Files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Logs
+*.log
+logs/
+*.log.*
+
+# Test coverage
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.pytest_cache/
+cover/
+
+# Captured data (old JSON format)
+captured_*.json
+test_*.json
+
+# Temporary files
+*.tmp
+*.temp
+tmp/
+temp/
+
+# Security
+.env
+.env.local
+.env.*.local
+secrets/
+*.key
+*.pem
+*.cert
+*.crt
+
+# Documentation build
+docs/_build/
+docs/_static/
+docs/_templates/
+
+# Package files
+*.tar.gz
+*.zip
+
+# Editor backups
+*.swp
+*.swo
+*~
+
+# Project specific
+/daemon/data/
+/daemon/logs/
+/daemon/output/
+
+# Keep the database for local development
+!kb_intelligence.db.example

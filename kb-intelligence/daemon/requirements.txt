@@ -1,0 +1,4 @@
+# KB Intelligence Daemon Requirements
+
+# File system monitoring
+watchdog>=3.0.0

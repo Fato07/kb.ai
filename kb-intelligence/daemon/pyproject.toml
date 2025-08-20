@@ -1,0 +1,22 @@
+[project]
+name = "kb-intelligence-daemon"
+version = "0.1.0"
+description = "AI-powered knowledge capture system for developers - Terminal capture daemon"
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = [
+    "watchdog>=3.0.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.uv]
+dev-dependencies = [
+    "pytest>=7.0",
+    "pytest-asyncio>=0.21.0",
+]
+
+[project.scripts]
+kb-daemon = "src.main:main"

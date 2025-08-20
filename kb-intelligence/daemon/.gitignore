@@ -1,0 +1,30 @@
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Database files (except example)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+!kb_intelligence.db.example
+
+# Test output
+test_*.json
+captured_*.json
+
+# Logs
+*.log
+logs/
+
+# Virtual environment
+venv/
+.venv/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store

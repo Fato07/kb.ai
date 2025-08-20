@@ -1,0 +1,1 @@
+"""KB Intelligence Daemon - Terminal capture and error detection."""
