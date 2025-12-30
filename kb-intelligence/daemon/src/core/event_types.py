@@ -25,6 +25,7 @@ class EventType:
     FILE_CREATED = 'file_created'
     FILE_DELETED = 'file_deleted'
     FILE_RENAMED = 'file_renamed'
+    FILE_MOVED = 'file_moved'
     
     # Clipboard events
     CLIPBOARD_CHANGE = 'clipboard_change'

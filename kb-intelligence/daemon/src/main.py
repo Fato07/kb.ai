@@ -16,28 +16,28 @@ from storage.sqlite_manager import DatabaseManager
 class KBDaemon:
     """Main daemon for KB Intelligence terminal monitoring."""
     
-    def __init__(self, capture_path: Optional[Path] = None, watch_paths: Optional[List[Path]] = None, 
+    def __init__(self, db_path: Optional[Path] = None, watch_paths: Optional[List[Path]] = None, 
                  disable_fs_monitor: bool = False):
         """Initialize the KB daemon.
         
         Args:
-            capture_path: Path to store captured errors
+            db_path: Path to SQLite database (defaults to ./kb_intelligence.db)
             watch_paths: Paths to watch for git repositories
             disable_fs_monitor: Disable file system monitoring
         """
         # Initialize database manager
-        db_path = capture_path.parent / "kb_intelligence.db" if capture_path else Path.cwd() / "kb_intelligence.db"
+        db_path = db_path or Path.cwd() / "kb_intelligence.db"
         self.db_manager = DatabaseManager(str(db_path))
         print(f"Using SQLite database: {db_path}")
         
-        self.capture = TerminalCapture(storage_path=capture_path, db_manager=self.db_manager)
+        self.capture = TerminalCapture(db_manager=self.db_manager)
         self.git_capture = GitCapture(
             watch_paths=watch_paths,
-            storage_path=capture_path.parent / "captured_git_events.json" if capture_path else None
+            db_manager=self.db_manager
         )
         self.fs_monitor = FileSystemMonitor(
             watch_paths=watch_paths,
-            storage_path=capture_path.parent / "captured_file_changes.json" if capture_path else None
+            db_manager=self.db_manager
         )
         self.running = False
         self.monitor_task: Optional[asyncio.Task] = None
@@ -51,7 +51,7 @@ class KBDaemon:
         """Start the daemon."""
         self.running = True
         print("KB Intelligence Daemon started")
-        print(f"Storing captures at: {self.capture.storage_path}")
+        print(f"Database: {self.db_manager.db_path}")
         print("Press Ctrl+C to stop")
         
         # Set up signal handlers
@@ -78,7 +78,7 @@ class KBDaemon:
         except asyncio.CancelledError:
             pass
     
-    def _signal_handler(self, _signum, _frame):
+    def _signal_handler(self, signum, frame):
         """Handle shutdown signals."""
         print("\nShutting down KB Intelligence Daemon...")
         self.running = False
@@ -198,9 +198,9 @@ async def main():
     """Main entry point."""
     parser = argparse.ArgumentParser(description='KB Intelligence Daemon')
     parser.add_argument(
-        '--capture-path',
+        '--db-path',
         type=Path,
-        help='Path to store captured errors (default: ./captured_errors.json)'
+        help='Path to SQLite database (default: ./kb_intelligence.db)'
     )
     parser.add_argument(
         '--monitor-file',
@@ -264,7 +264,7 @@ async def main():
     
     # Create daemon instance
     daemon = KBDaemon(
-        capture_path=args.capture_path, 
+        db_path=args.db_path, 
         watch_paths=args.watch_paths,
         disable_fs_monitor=args.disable_fs_monitor
     )

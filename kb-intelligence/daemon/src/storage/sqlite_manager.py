@@ -423,3 +423,28 @@ class DatabaseManager:
             stats['active_problems'] = cursor.fetchone()[0]
             
             return stats
+    
+    def clear_events_by_type(self, event_type: str) -> int:
+        """Clear all events of a specific type.
+        
+        Args:
+            event_type: Type of events to clear
+            
+        Returns:
+            Number of events deleted
+        """
+        with self._transaction() as conn:
+            # First get count for return value
+            cursor = conn.execute(
+                "SELECT COUNT(*) FROM events WHERE type = ?",
+                (event_type,)
+            )
+            count = cursor.fetchone()[0]
+            
+            # Delete the events
+            conn.execute(
+                "DELETE FROM events WHERE type = ?",
+                (event_type,)
+            )
+            
+            return count

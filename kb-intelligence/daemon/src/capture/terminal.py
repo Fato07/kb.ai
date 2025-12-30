@@ -20,18 +20,15 @@ from core.event_types import EventType, capture_event, determine_severity
 class TerminalCapture:
     """Captures terminal commands and detects error patterns."""
     
-    def __init__(self, history_size: int = 20, storage_path: Optional[Path] = None, 
-                 db_manager: 'DatabaseManager' = None):
+    def __init__(self, history_size: int = 20, db_manager: 'DatabaseManager' = None):
         """Initialize the terminal capture system.
         
         Args:
             history_size: Number of commands to keep in history
-            storage_path: Path to store captured errors (defaults to current dir)
-            db_manager: Optional DatabaseManager for SQLite storage
+            db_manager: DatabaseManager for SQLite storage
         """
         self.history_size = history_size
         self.command_history: deque = deque(maxlen=history_size)
-        self.storage_path = storage_path or Path.cwd() / "captured_errors.json"
         self.db_manager = db_manager
         
         # Error patterns to detect
@@ -49,23 +46,6 @@ class TerminalCapture:
             re.compile(r'File ".*", line \d+'),
         ]
         
-        # No longer load from JSON - using SQLite only
-        self.captured_errors = []
-    
-    def _load_captures(self) -> List[Dict[str, Any]]:
-        """Load existing captures from storage."""
-        if self.storage_path.exists():
-            try:
-                with open(self.storage_path, 'r') as f:
-                    return json.load(f)
-            except (json.JSONDecodeError, IOError):
-                return []
-        return []
-    
-    def _save_captures(self) -> None:
-        """Save captures to storage."""
-        with open(self.storage_path, 'w') as f:
-            json.dump(self.captured_errors, f, indent=2, default=str)
     
     def add_command(self, command: str) -> None:
         """Add a command to the history.
@@ -140,13 +120,6 @@ class TerminalCapture:
                 capture['event_id'] = event_id
             except Exception as e:
                 print(f"Failed to store in database: {e}")
-                # Fall back to JSON storage
-                self.captured_errors.append(capture)
-                self._save_captures()
-        else:
-            # Legacy JSON storage
-            self.captured_errors.append(capture)
-            self._save_captures()
         
         return capture
     
@@ -213,10 +186,9 @@ class TerminalCapture:
                 return captures
             except Exception as e:
                 print(f"Failed to get captures from database: {e}")
-                # Fall back to JSON storage
-                return self.captured_errors[-limit:]
+                return []
         else:
-            return self.captured_errors[-limit:]
+            return []
     
     def clear_history(self) -> None:
         """Clear the command history."""
@@ -224,5 +196,8 @@ class TerminalCapture:
     
     def clear_captures(self) -> None:
         """Clear all captured errors."""
-        self.captured_errors.clear()
-        self._save_captures()
+        if self.db_manager:
+            count = self.db_manager.clear_events_by_type(EventType.ERROR_DETECTED)
+            print(f"Cleared {count} error captures from database")
+        else:
+            print("No database manager available")

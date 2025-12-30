@@ -9,23 +9,27 @@ import re
 import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import List, Dict, Optional, Any
+from typing import List, Dict, Optional, Any, TYPE_CHECKING
 import hashlib
+
+if TYPE_CHECKING:
+    from storage.sqlite_manager import DatabaseManager
+
+from core.event_types import EventType, capture_event
 
 
 class GitCapture:
     """Captures git commits and correlates with terminal errors."""
     
-    def __init__(self, watch_paths: List[Path] = None, storage_path: Optional[Path] = None):
+    def __init__(self, watch_paths: List[Path] = None, db_manager: 'DatabaseManager' = None):
         """Initialize git capture system.
         
         Args:
             watch_paths: List of paths to monitor for git activity
-            storage_path: Path to store captured git events
+            db_manager: DatabaseManager for SQLite storage
         """
         self.watch_paths = watch_paths or [Path.cwd()]
-        self.storage_path = storage_path or Path.cwd() / "captured_git_events.json"
-        self.terminal_errors_path = Path.cwd() / "captured_errors.json"
+        self.db_manager = db_manager
         
         # Fix commit patterns
         self.fix_patterns = [
@@ -35,33 +39,8 @@ class GitCapture:
             re.compile(r'\b(close|closed|closes)\s+#\d+', re.IGNORECASE),
         ]
         
-        # Load existing captures
-        self.captured_events = self._load_captures()
-        
-    def _load_captures(self) -> List[Dict[str, Any]]:
-        """Load existing git captures from storage."""
-        if self.storage_path.exists():
-            try:
-                with open(self.storage_path, 'r') as f:
-                    return json.load(f)
-            except (json.JSONDecodeError, IOError):
-                return []
-        return []
-    
-    def _save_captures(self) -> None:
-        """Save git captures to storage."""
-        with open(self.storage_path, 'w') as f:
-            json.dump(self.captured_events, f, indent=2, default=str)
-    
-    def _load_terminal_errors(self) -> List[Dict[str, Any]]:
-        """Load recent terminal errors for correlation."""
-        if self.terminal_errors_path.exists():
-            try:
-                with open(self.terminal_errors_path, 'r') as f:
-                    return json.load(f)
-            except (json.JSONDecodeError, IOError):
-                return []
-        return []
+        # Keep track of processed commits
+        self.processed_commits = set()
     
     async def get_recent_commits(self, repo_path: Path, limit: int = 10) -> List[Dict[str, Any]]:
         """Get recent commits from a git repository.
@@ -153,21 +132,31 @@ class GitCapture:
         Returns:
             List of correlated errors with time difference
         """
-        errors = self._load_terminal_errors()
         correlated = []
         
-        for error in errors:
-            try:
-                error_time = datetime.fromisoformat(error['timestamp'])
-                time_diff = abs((commit_timestamp - error_time).total_seconds() / 60)
-                
-                if time_diff <= window_minutes:
+        if self.db_manager:
+            # Get errors from database
+            start_time = commit_timestamp.timestamp() - (window_minutes * 60)
+            end_time = commit_timestamp.timestamp() + (window_minutes * 60)
+            
+            # Query recent error events
+            events = self.db_manager.get_recent_events(
+                limit=100,
+                event_type=EventType.ERROR_DETECTED
+            )
+            
+            for event in events:
+                if start_time <= event['timestamp'] <= end_time:
+                    time_diff = abs((commit_timestamp.timestamp() - event['timestamp']) / 60)
+                    metadata = event.get('metadata', {})
                     correlated.append({
-                        **error,
-                        'time_difference_minutes': round(time_diff, 2)
+                        'event_id': event['id'],
+                        'command': metadata.get('command', 'Unknown'),
+                        'timestamp': datetime.fromtimestamp(event['timestamp']).isoformat(),
+                        'time_difference_minutes': round(time_diff, 2),
+                        'output': metadata.get('stdout', ''),
+                        'error_output': metadata.get('stderr', '')
                     })
-            except (KeyError, ValueError):
-                continue
         
         # Sort by time difference (closest first)
         return sorted(correlated, key=lambda x: x['time_difference_minutes'])
@@ -210,8 +199,36 @@ class GitCapture:
             ]
         }
         
-        self.captured_events.append(capture)
-        self._save_captures()
+        # Store in database if available
+        if self.db_manager:
+            try:
+                content = f"Git fix commit: {commit_data['hash']}\n"
+                content += f"Message: {commit_data['message']}\n"
+                content += f"Author: {commit_data['author']}\n"
+                content += f"Repository: {repo_path}"
+                
+                event_data = {
+                    'content': content,
+                    'metadata': {
+                        'repository': str(repo_path),
+                        'commit': commit_data,
+                        'diff_preview': diff[:1000],  # Smaller preview for metadata
+                        'correlated_errors': correlated_errors,
+                        'fix_patterns_matched': capture['fix_patterns_matched']
+                    }
+                }
+                
+                event_id = capture_event(
+                    self.db_manager,
+                    EventType.GIT_FIX_DETECTED,
+                    event_data
+                )
+                capture['event_id'] = event_id
+                
+                # Mark commit as processed
+                self.processed_commits.add(capture_id)
+            except Exception as e:
+                print(f"Failed to store git capture in database: {e}")
         
         return capture
     
@@ -235,7 +252,7 @@ class GitCapture:
                 f"{repo_path}:{commit['hash']}".encode()
             ).hexdigest()[:16]
             
-            if any(e['id'] == commit_id for e in self.captured_events):
+            if commit_id in self.processed_commits:
                 continue
             
             # Try to capture if it's a fix
@@ -282,12 +299,40 @@ class GitCapture:
         Returns:
             List of recent git event captures
         """
-        return self.captured_events[-limit:]
+        if self.db_manager:
+            try:
+                events = self.db_manager.get_recent_events(
+                    limit=limit,
+                    event_type=EventType.GIT_FIX_DETECTED
+                )
+                captures = []
+                for event in events:
+                    metadata = event.get('metadata', {})
+                    captures.append({
+                        'id': metadata.get('commit', {}).get('hash', '')[:16],
+                        'timestamp': datetime.fromtimestamp(event['timestamp']).isoformat(),
+                        'repository': metadata.get('repository', ''),
+                        'commit': metadata.get('commit', {}),
+                        'correlated_errors': metadata.get('correlated_errors', []),
+                        'fix_patterns_matched': metadata.get('fix_patterns_matched', []),
+                        'event_id': event['id']
+                    })
+                return captures
+            except Exception as e:
+                print(f"Failed to get git captures from database: {e}")
+                return []
+        else:
+            return []
     
     def clear_captures(self) -> None:
         """Clear all captured git events."""
-        self.captured_events.clear()
-        self._save_captures()
+        if self.db_manager:
+            count = self.db_manager.clear_events_by_type(EventType.GIT_FIX_DETECTED)
+            print(f"Cleared {count} git fix captures from database")
+            # Also clear the processed commits cache
+            self.processed_commits.clear()
+        else:
+            print("No database manager available")
     
     def get_statistics(self) -> Dict[str, Any]:
         """Get statistics about captured git events.
@@ -295,7 +340,7 @@ class GitCapture:
         Returns:
             Dictionary with capture statistics
         """
-        if not self.captured_events:
+        if not self.db_manager:
             return {
                 'total_captures': 0,
                 'repositories': 0,
@@ -303,19 +348,42 @@ class GitCapture:
                 'average_correlation_window': 0
             }
         
-        repos = set(e['repository'] for e in self.captured_events)
-        total_correlated = sum(len(e['correlated_errors']) for e in self.captured_events)
+        # Get total git fix captures
+        events = self.db_manager.get_recent_events(
+            limit=1000,  # Get more for statistics
+            event_type=EventType.GIT_FIX_DETECTED
+        )
         
+        if not events:
+            return {
+                'total_captures': 0,
+                'repositories': 0,
+                'correlated_errors': 0,
+                'average_correlation_window': 0
+            }
+        
+        # Calculate statistics
+        repos = set()
+        total_correlated = 0
         time_diffs = []
-        for event in self.captured_events:
-            for error in event['correlated_errors']:
+        
+        for event in events:
+            metadata = event.get('metadata', {})
+            repo = metadata.get('repository', '')
+            if repo:
+                repos.add(repo)
+            
+            correlated_errors = metadata.get('correlated_errors', [])
+            total_correlated += len(correlated_errors)
+            
+            for error in correlated_errors:
                 if 'time_difference_minutes' in error:
                     time_diffs.append(error['time_difference_minutes'])
         
         avg_window = sum(time_diffs) / len(time_diffs) if time_diffs else 0
         
         return {
-            'total_captures': len(self.captured_events),
+            'total_captures': len(events),
             'repositories': len(repos),
             'correlated_errors': total_correlated,
             'average_correlation_window': round(avg_window, 2)

@@ -8,25 +8,30 @@ import json
 import fnmatch
 from datetime import datetime
 from pathlib import Path
-from typing import List, Dict, Optional, Any, Set
+from typing import List, Dict, Optional, Any, Set, TYPE_CHECKING
 from collections import defaultdict, deque
 import uuid
 from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler, FileModifiedEvent
 
+if TYPE_CHECKING:
+    from storage.sqlite_manager import DatabaseManager
+
+from core.event_types import EventType, capture_event
+
 
 class FileSystemMonitor:
     """Monitors file system changes during debugging sessions."""
     
-    def __init__(self, watch_paths: List[Path] = None, storage_path: Optional[Path] = None):
+    def __init__(self, watch_paths: List[Path] = None, db_manager: 'DatabaseManager' = None):
         """Initialize file system monitor.
         
         Args:
             watch_paths: Paths to monitor for changes
-            storage_path: Path to store file change events
+            db_manager: DatabaseManager for SQLite storage
         """
         self.watch_paths = watch_paths or [Path.cwd()]
-        self.storage_path = storage_path or Path.cwd() / "captured_file_changes.json"
+        self.db_manager = db_manager
         
         # Ignore patterns
         self.ignore_patterns = [
@@ -62,23 +67,8 @@ class FileSystemMonitor:
         self.event_handler = KBFileEventHandler(self)
         self._monitoring = False
         
-        # Load existing data
-        self.captured_sessions = self._load_captures()
-    
-    def _load_captures(self) -> List[Dict[str, Any]]:
-        """Load existing session captures from storage."""
-        if self.storage_path.exists():
-            try:
-                with open(self.storage_path, 'r') as f:
-                    return json.load(f)
-            except (json.JSONDecodeError, IOError):
-                return []
-        return []
-    
-    def _save_captures(self) -> None:
-        """Save session captures to storage."""
-        with open(self.storage_path, 'w') as f:
-            json.dump(self.captured_sessions, f, indent=2, default=str)
+        # Session data stored in memory
+        self.captured_sessions = []
     
     def start_session(self, error_info: Dict[str, Any]) -> str:
         """Start a new debugging session when error detected.
@@ -125,9 +115,35 @@ class FileSystemMonitor:
         end_time = datetime.fromisoformat(session['end_time'])
         session['duration_seconds'] = (end_time - start_time).total_seconds()
         
-        # Save to persistent storage
+        # Store session summary in database
+        if self.db_manager:
+            try:
+                content = f"File monitoring session ended: {session_id}\n"
+                content += f"Files changed: {len(session['files_changed'])}\n"
+                content += f"Duration: {session['duration_seconds']:.1f} seconds"
+                
+                event_data = {
+                    'content': content,
+                    'metadata': {
+                        'session_id': session_id,
+                        'status': session['status'],
+                        'files_changed': session['files_changed'],
+                        'duration_seconds': session['duration_seconds'],
+                        'error_info': session.get('error_info', {}),
+                        'resolution_info': session.get('resolution_info', {})
+                    }
+                }
+                
+                capture_event(
+                    self.db_manager,
+                    EventType.FILE_MODIFIED,
+                    event_data
+                )
+            except Exception as e:
+                print(f"Failed to store session summary in database: {e}")
+        
+        # Keep in memory for current session
         self.captured_sessions.append(session)
-        self._save_captures()
         
         print(f"📁 Ended session {session_id}: {len(session['files_changed'])} files changed")
         
@@ -194,6 +210,37 @@ class FileSystemMonitor:
             'type': change_type,
             'relative_path': relative_path
         }
+        
+        # Store in database if available
+        if self.db_manager and self.active_sessions:
+            try:
+                # Map change types to event types
+                event_type_map = {
+                    'modified': EventType.FILE_MODIFIED,
+                    'created': EventType.FILE_CREATED,
+                    'deleted': EventType.FILE_DELETED,
+                    'moved': EventType.FILE_RENAMED
+                }
+                
+                content = f"File {change_type}: {relative_path}"
+                
+                event_data = {
+                    'content': content,
+                    'metadata': {
+                        'file_path': file_path,
+                        'relative_path': relative_path,
+                        'change_type': change_type,
+                        'session_ids': list(self.active_sessions.keys())
+                    }
+                }
+                
+                capture_event(
+                    self.db_manager,
+                    event_type_map.get(change_type.split()[0], EventType.FILE_MODIFIED),
+                    event_data
+                )
+            except Exception as e:
+                print(f"Failed to store file change in database: {e}")
         
         # Add to all active sessions
         for session_id, session in self.active_sessions.items():
@@ -275,8 +322,16 @@ class FileSystemMonitor:
     def clear_sessions(self) -> None:
         """Clear all captured sessions."""
         self.captured_sessions.clear()
-        self._save_captures()
-        print("📁 All file monitoring sessions cleared")
+        
+        # Also clear file change events from database
+        if self.db_manager:
+            count = 0
+            for event_type in [EventType.FILE_MODIFIED, EventType.FILE_CREATED, 
+                              EventType.FILE_DELETED, EventType.FILE_RENAMED]:
+                count += self.db_manager.clear_events_by_type(event_type)
+            print(f"📁 Cleared {count} file change events from database")
+        else:
+            print("📁 All file monitoring sessions cleared (memory only)")
     
     def get_statistics(self) -> Dict[str, Any]:
         """Get statistics about file monitoring sessions.
